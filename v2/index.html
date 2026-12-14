@@ -2183,7 +2183,7 @@ const FIX = [
   [/published to customer portal/g, R2 ? 'emailed to the customer' : 'emailed to the customer'],
   [/ — nearest \(suggested\)/g, ''],
   [/<div class="mut" style="font-size:12.5px;margin:8px 0">Suggestion:[\s\S]*?<\/div>/g, '<div class="mut" style="font-size:12.5px;margin:8px 0">Pick the driver; the job is added to the end of their list for the day.</div>'],
-  [/ · <svg[^>]*>[\s\S]*?<\/svg> CCTV <span class="simtag">[\s\S]*?<\/span>/g, ''],
+  [/ · <svg[^>]*>(?:(?!<svg)[\s\S])*?<\/svg> CCTV <span class="simtag">[\s\S]*?<\/span>/g, ''],
   [/<br>CCTV reference [^<]*/g, R2 ? '$&' : ''],
   [/<div><h5>Verification<\/h5>[\s\S]*?<\/div>/g, ''],
   [/<svg viewBox="0 0 29 29" width="96" height="96" aria-label="verification code">[\s\S]*?<\/svg>/g, ''],
@@ -2244,10 +2244,21 @@ OPS_SCREENS.live = function () {
 const _planning = OPS_SCREENS.planning;
 OPS_SCREENS.planning = function () {
   const r = _planning(); r[0] = 'Driver assignment'; r[1] = TODAY_LABEL + ' · assign jobs to a driver and vehicle, then set the order of their stops';
-  r[2] = r[2].replace(/<div style="padding:0 12px 12px"><button class="btn sm" onclick="toast\('Route re-sequenced[\s\S]*?<\/button><\/div>/g, '<div style="padding:0 12px 12px;font-size:12px" class="mut">↕ Move stops up or down to change the order</div>')
-    .replace(/<div class="card"><h3>Planning rules to agree[\s\S]*$/, '').replace(/ \(suggested\)/g, '');
+  r[2] = r[2].replace(/<div style="padding:0 12px 12px"><button class="btn sm" onclick="toast\('Route re-sequenced[\s\S]*?<\/button><\/div>/g, '<div style="padding:0 12px 12px;font-size:12px" class="mut">Use ▲ ▼ to change the order — the driver’s phone updates straight away</div>')
+    .replace(/<div class="card"><h3>Planning rules to agree[\s\S]*$/, '').replace(/ \(suggested\)/g, '')
+    .replace('↕ Move stops up or down to change the order', 'Use ▲ ▼ to change the order — the driver’s phone updates straight away')
+    .replace(/(<div class="stop[^"]*" onclick="openJob\('([^']+)'\)" style="cursor:pointer">)(<span class="no">\d+<\/span>)/g, (m, a, id, no) => a + `<span style="display:flex;align-items:center;gap:4px"><span class="mv"><button title="Move up" onclick="event.stopPropagation();moveStop('${id}',-1)">▲</button><button title="Move down" onclick="event.stopPropagation();moveStop('${id}',1)">▼</button></span>` + no + '</span>');
   return r;
 };
+function moveStop(id, d) {
+  const rt = S.routes.find(x => x.stops.includes(id)); if (!rt) return;
+  const i = rt.stops.indexOf(id), k = i + d; if (k < 0 || k >= rt.stops.length) return;
+  [rt.stops[i], rt.stops[k]] = [rt.stops[k], rt.stops[i]];
+  audit('Orla Tierney', 'Operations', 'Stop order changed', id, rt.name + ' · now stop ' + (k + 1));
+  render(); toast(id + ' moved to stop ' + (k + 1) + ' on ' + rt.name + ' — driver updated');
+}
+window.moveStop = moveStop;
+document.head.insertAdjacentHTML('beforeend', '<style>.route-card .stop:has(.mv){grid-template-columns:58px 1fr auto}.stop .mv{display:inline-flex;flex-direction:column;gap:1px;margin-right:4px}.stop .mv button{border:1px solid #d5ddd9;background:#fff;border-radius:4px;font-size:8px;line-height:1;padding:2px 4px;cursor:pointer;color:#3c4a45}.stop .mv button:hover{background:#e6efff;border-color:#3C7DFF;color:#0048E3}</style>');
 const _containers = OPS_SCREENS.containers;
 OPS_SCREENS.containers = function () {
   const r = _containers();
@@ -2267,27 +2278,45 @@ customerDetail = function (id) {
   r[2] = r[2].replace(/<dt>Portal users<\/dt><dd>[\s\S]*?<\/dd>/, R2 ? `<dt>Customer app login</dt><dd>${id === 'CUS-1042' ? 'Aoife Brennan · aoife.brennan@liffeymutual.ie' : esc(cus(id).contact)} <button class="btn sm" onclick="toast('Login invitation e-mailed (simulated)')">Send invite</button></dd>` : '');
   return r;
 };
-OPS_SCREENS.assets = (o => function () { const r = o(); r[1] = 'Search every registered device by serial number, asset tag, customer or job'; return r; })(OPS_SCREENS.assets);
+OPS_SCREENS.assets = (o => function () { const r = o(); r[1] = 'Search every registered device by serial number, asset tag, customer or job'; r[2] = r[2].replace(/No assets registered[^<]*/, 'No assets registered yet — devices appear here as soon as the depot registers them'); return r; })(OPS_SCREENS.assets);
 OPS_SCREENS.certs = (o => function () { const r = o(); r[2] = r[2].replace(/<td><button class="btn sm">View<\/button><\/td>/g, '<td style="white-space:nowrap"><button class="btn sm">View</button> <button class="btn sm" onclick="event.stopPropagation();toast(\'Certificate re-sent by e-mail (simulated)\')">Resend</button></td>'); return r; })(OPS_SCREENS.certs);
 OPS_SCREENS.customers = (o => function () { const r = o(); if (!UI.ops.cus) r[1] = S.customers.length + ' active accounts · existing customers, sites and containers imported at go-live'; return r; })(OPS_SCREENS.customers);
 delete OPS_SCREENS.compliance; delete OPS_SCREENS.insights; delete OPS_SCREENS.depot;
 
-/* reference lists (R2) */
-OPS_SCREENS.settings = function () {
-  const tab = UI.ops.rtab || 'Vehicles';
-  const lists = {
-    Vehicles: [['Registration', 'Type', 'Tare'], S.vehicles.map(v => [v.reg, v.type, kg(v.tare)])],
-    Drivers: [['Name', 'Vehicle', 'Phone'], S.drivers.map(d => [d.name, veh(d.veh).reg, d.phone])],
-    Operators: [['Name', 'Role', ''], [['Gary Nolan', 'Depot operator', ''], ['Marta Zielinska', 'Depot operator', ''], ['Shift supervisor', 'Supervisor', '']]],
-    Machines: [['Machine', 'Use', ''], MACHINES.map(m => [m[0], m[1], ''])],
-    'Container types': [['Code', 'Description', ''], Object.entries(CONTAINER_TYPES).filter(([k]) => k !== 'TEMP').map(([k, v]) => [k, v, ''])],
-    'Material types': [['Code', 'Material', 'Unit'], Object.entries(MATERIALS).map(([k, v]) => [k, v.label, v.unit])]
+/* reference lists (R2) — editable */
+function refLists() {
+  if (S.refs) return S.refs;
+  S.refs = {
+    Vehicles: { cols: ['Registration', 'Type', 'Tare (kg)'], rows: S.vehicles.map(v => ({ v: [v.reg, v.type, String(v.tare)], on: true })) },
+    Drivers: { cols: ['Name', 'Vehicle', 'Phone'], rows: S.drivers.map(d => ({ v: [d.name, veh(d.veh).reg || '', d.phone], on: true })) },
+    Operators: { cols: ['Name', 'Role'], rows: [['Gary Nolan', 'Depot operator'], ['Marta Zielinska', 'Depot operator'], ['Shift supervisor', 'Supervisor']].map(v => ({ v, on: true })) },
+    Machines: { cols: ['Machine', 'Use'], rows: MACHINES.map(m => ({ v: [m[0], m[1]], on: true })) },
+    'Container types': { cols: ['Code', 'Description'], rows: Object.entries(CONTAINER_TYPES).filter(([k]) => k !== 'TEMP').map(([k, v]) => ({ v: [k, v], on: true })) },
+    'Material types': { cols: ['Code', 'Material', 'Unit'], rows: Object.entries(MATERIALS).map(([k, v]) => ({ v: [k, v.label, v.unit], on: true })) }
   };
-  const [hd, rows] = lists[tab];
+  return S.refs;
+}
+function refEdit(tab, i) {
+  const L = refLists()[tab]; const row = i >= 0 ? L.rows[i] : { v: L.cols.map(() => ''), on: true };
+  openModal(`<div style="padding:22px 24px;min-width:460px"><h2 style="margin:0 0 14px;font-size:18px">${i >= 0 ? 'Edit' : 'Add'} · ${esc(tab.replace(/s$/, '').toLowerCase())}</h2>
+    ${L.cols.map((c, k) => `<div class="field" style="margin-bottom:10px"><label>${esc(c)}</label><input id="rf-${k}" value="${esc(row.v[k] || '')}" style="width:100%"></div>`).join('')}
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn pri" onclick="refSave('${tab}',${i})">Save</button></div></div>`);
+}
+function refSave(tab, i) {
+  const L = refLists()[tab]; const v = L.cols.map((c, k) => document.getElementById('rf-' + k).value.trim());
+  if (!v[0]) { toast('Fill in the first field'); return; }
+  if (i >= 0) L.rows[i].v = v; else L.rows.push({ v, on: true });
+  audit('Orla Tierney', 'Operations', (i >= 0 ? 'Reference list updated' : 'Reference list entry added'), tab, v[0]);
+  closeModal(); render(); toast(tab.replace(/s$/, '') + ' ' + (i >= 0 ? 'updated' : 'added') + ': ' + v[0]);
+}
+function refToggle(tab, i) { const r = refLists()[tab].rows[i]; r.on = !r.on; render(); toast(r.v[0] + (r.on ? ' reactivated' : ' deactivated — hidden from drop-downs, history kept')); }
+Object.assign(window, { refEdit, refSave, refToggle });
+OPS_SCREENS.settings = function () {
+  const tab = UI.ops.rtab || 'Vehicles'; const lists = refLists(); const L = lists[tab];
   return ['Reference lists', 'The lists used in every drop-down — maintained by Thorntons’ administrators', `
     <div class="chips">${Object.keys(lists).map(k => `<button class="chip ${k === tab ? 'on' : ''}" onclick="UI.ops.rtab='${k}';render()">${k}</button>`).join('')}</div>
-    <div class="card"><table class="t"><thead><tr>${hd.map(x => `<th>${x}</th>`).join('')}<th></th></tr></thead><tbody>${rows.map(r => `<tr>${r.map((x, i) => `<td class="${i ? '' : 'mono'}">${esc(x)}</td>`).join('')}<td style="text-align:right"><button class="btn sm" onclick="toast('Edit form — simulated')">Edit</button> <button class="btn sm" onclick="toast('Deactivated (simulated)')">Deactivate</button></td></tr>`).join('')}</tbody></table></div>`,
-    `<button class="btn pri" onclick="toast('New ${tab.toLowerCase().replace(/s$/, '')} form — simulated')">${ic('plus', 14)} Add</button>`];
+    <div class="card"><table class="t"><thead><tr>${L.cols.map(x => `<th>${esc(x)}</th>`).join('')}<th>Status</th><th></th></tr></thead><tbody>${L.rows.map((r, i) => `<tr style="${r.on ? '' : 'opacity:.5'}">${r.v.map((x, k) => `<td class="${k ? '' : 'mono'}">${esc(x)}</td>`).join('')}<td>${r.on ? 'Active' : 'Inactive'}</td><td style="text-align:right;white-space:nowrap"><button class="btn sm" onclick="refEdit('${tab}',${i})">Edit</button> <button class="btn sm" onclick="refToggle('${tab}',${i})">${r.on ? 'Deactivate' : 'Reactivate'}</button></td></tr>`).join('')}</tbody></table></div>`,
+    `<button class="btn pri" onclick="refEdit('${tab}',-1)">${ic('plus', 14)} Add</button>`];
 };
 
 /* billing / completed jobs export */
@@ -2325,11 +2354,11 @@ jobDrawer = function (id) {
   const j = job(id); let h = _jobDrawer(id); if (!h) return h;
   if (j.status !== 'Requested') h = h.replace('<div style="display:flex;gap:8px">', `<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" onclick="copyJob('${j.id}')">${ic('plus', 14)} Copy to a new date</button>`);
   if (!R2) {
-    h = h.replace(/<div>(<svg[^>]*>[\s\S]*?<\/svg>) GPS [\s\S]*?(<svg[^>]*>[\s\S]*?<\/svg>) Seal/, '<div>$2 Seal');
+    h = h.replace(/<div>(<svg[^>]*>(?:(?!<svg)[\s\S])*?<\/svg>) GPS [\s\S]*?(<svg[^>]*>(?:(?!<svg)[\s\S])*?<\/svg>) Seal/, '<div>$2 Seal');
     h = h.replace(/(<\/h2>[\s\S]*?<\/span>)<span class="pill[^"]*"[^>]*>[^<]*<\/span>/, '$1');
     h = h.replace(/<button class="btn" onclick="showInvoice[\s\S]*?<\/button>/, '');
   } else {
-    h = h.replace(/(<svg[^>]*>[\s\S]*?<\/svg>) GPS ([^<]*)<span class="simtag">[\s\S]*?<\/span>/, '$1 Location shared from driver’s phone').replace(/CCTV ref (<span class="mono">[^<]*<\/span>) <span class="simtag">[\s\S]*?<\/span>/, 'CCTV ref $1');
+    h = h.replace(/(<svg[^>]*>(?:(?!<svg)[\s\S])*?<\/svg>) GPS ([^<]*)<span class="simtag">[\s\S]*?<\/span>/, '$1 Location shared from driver’s phone').replace(/CCTV ref (<span class="mono">[^<]*<\/span>) <span class="simtag">[\s\S]*?<\/span>/, 'CCTV ref $1');
     h = h.replace(/<button class="btn" onclick="showInvoice\('([^']*)'\)">([\s\S]*?)<\/button>/, '<span class="btn" style="cursor:default">$2</span>');
     if (j.repeat || /schedule/i.test(j.source)) h = h.replace('<dt>Created via</dt>', `<dt>Repeats</dt><dd>${esc(j.repeat || 'Every 2 weeks')} · next collection created automatically</dd><dt>Created via</dt>`);
   }
@@ -2399,6 +2428,8 @@ RENDERERS.drv = function (el) {
   if (ob && !R2) ob.innerHTML = `${ic('sync', 15)} No signal · ${S.driver.queue.length} collection${S.driver.queue.length === 1 ? '' : 's'} waiting to send`;
 };
 
+const _drvRoute = drvRoute;
+drvRoute = function () { let h = _drvRoute(); h = h.replace(/ · <svg[^>]*>(?:(?!<svg)[\s\S])*?<\/svg> CCTV recording <span class="simtag">(?:(?!<\/span>)[\s\S])*?<\/span>/, R2 ? ' · CCTV reference recorded per collection' : ''); return h; };
 const _drvJob = drvJob;
 drvJob = function (j) {
   let h = _drvJob(j);
@@ -2428,7 +2459,7 @@ drvFlow = function (j, f) {
   if (f.step === 'weigh') h = h.replace(/<div class="dcard" style="display:flex;align-items:center;gap:12px"><div style="flex:1"><h4>Vehicle bin-lift scale[\s\S]*?Read all<\/button><\/div>/, '<div class="dcard"><h4>Weight per container</h4><div style="font-size:14px;color:#5a6863">Type the weight shown on the scale for each container, in kg</div></div>');
   if (f.step === 'extra') h = h.replace(/<button class="big sec" style="font-size:15px;padding:14px 8px" onclick="dAddExtra\('BIN'\)">[\s\S]*?<\/button>/, '').replace(/flagged for Operations to price <span class="tbc">[^<]*<\/span>/, 'shown to the office on the job');
   if (f.step === 'evidence') h = h.replace(/<div class="dcard"><h4>Incidents<\/h4>[\s\S]*?<\/div><\/div><\/div>/, '</div>').replace(/Time, GPS and job number stamped on each photo <span class="simtag">[\s\S]*?<\/span>/, 'Time and job number stamped on each photo').replace('Continue to sign-off', 'Continue to sign-off');
-  if (f.step === 'sign') h = h.replace(/<svg[^>]*>[\s\S]*?<\/svg> Complete &amp; seal load|<svg[^>]*>[\s\S]*?<\/svg> Complete & seal load/, 'Complete collection');
+  if (f.step === 'sign') h = h.replace(/<svg[^>]*>(?:(?!<svg)[\s\S])*?<\/svg> Complete &amp; seal load|<svg[^>]*>(?:(?!<svg)[\s\S])*?<\/svg> Complete & seal load/, 'Complete collection');
   return h;
 };
 const _drvDone = drvDone;
@@ -2436,7 +2467,7 @@ drvDone = function (j) {
   let h = _drvDone(j);
   if (!R2 && j.pendingSync) return h.replace('Saved offline', 'Saved on this phone').replace('Will sync automatically when signal returns', 'Waiting to send — nothing is lost. Send it as soon as there is signal.').replace(/<div class="dfoot">[\s\S]*<\/div>$/, `<div class="dfoot"><button class="big" onclick="dSendQueued()">${ic('sync', 18)} Send now</button><button class="big sec" onclick="S.driver.flow=null;dGo('route')">Back to route</button></div>`);
   if (!R2) h = h.replace(/Load sealed with <b>[^<]*<\/b> · ([^<]*)<br>Customer notified by e-mail <span class="simtag">[\s\S]*?<\/span>/, '$1 collected · the office sees it on the job now').replace(/<div class="dcard" style="font-size:14px"><svg[\s\S]*?<\/div><\/div>/, '</div>');
-  else h = h.replace(/Load sealed with <b>[^<]*<\/b> · ([^<]*)<br>Customer notified by e-mail <span class="simtag">[\s\S]*?<\/span>/, '$1 collected<br>Receipt e-mailed to the customer').replace(/<br><svg[^>]*>[\s\S]*?<\/svg> GPS stamped <span class="simtag">[\s\S]*?<\/span>/, '').replace(/CCTV reference ([^<]*) <span class="simtag">[\s\S]*?<\/span>/, 'CCTV reference $1');
+  else h = h.replace(/Load sealed with <b>[^<]*<\/b> · ([^<]*)<br>Customer notified by e-mail <span class="simtag">[\s\S]*?<\/span>/, '$1 collected<br>Receipt e-mailed to the customer').replace(/<br><svg[^>]*>(?:(?!<svg)[\s\S])*?<\/svg> GPS stamped <span class="simtag">[\s\S]*?<\/span>/, '').replace(/CCTV reference ([^<]*) <span class="simtag">[\s\S]*?<\/span>/, 'CCTV reference $1');
   return h;
 };
 A.completeCollection = (o => function (id, p) {
@@ -2468,17 +2499,17 @@ window.dSendQueued = dSendQueued;
 const _routeIntake = routeIntake;
 routeIntake = function () {
   return _routeIntake().replace('from live routes', 'from today’s collections')
-    .replace(/<svg[^>]*>[\s\S]*?<\/svg> Scan seal/g, 'Seal intact')
+    .replace(/<svg[^>]*>(?:(?!<svg)[\s\S])*?<\/svg> Scan seal/g, 'Seal intact')
     .replace(/scan each seal before opening/, 'check each seal before opening')
-    .replace(/<svg[^>]*>[\s\S]*?<\/svg> Weigh all on platform scale <span class="simtag">[\s\S]*?<\/span>/, 'Enter depot weights')
-    .replace(/<svg[^>]*>[\s\S]*?<\/svg> Read weighbridge <span class="simtag">[\s\S]*?<\/span>/, 'Enter weighbridge reading')
+    .replace(/<svg[^>]*>(?:(?!<svg)[\s\S])*?<\/svg> Weigh all on platform scale <span class="simtag">[\s\S]*?<\/span>/, 'Enter depot weights')
+    .replace(/<svg[^>]*>(?:(?!<svg)[\s\S])*?<\/svg> Read weighbridge <span class="simtag">[\s\S]*?<\/span>/, 'Enter weighbridge reading')
     .replace('To register: ', 'Still to do: ').replace('read weighbridge', 'weighbridge reading').replace('weigh containers', 'depot weights');
 };
 DEP.arrivals = (o => function () { return o().replace('from live routes', 'from today’s collections'); })(DEP.arrivals);
 const _manualIntake = manualIntake;
 manualIntake = function (src) {
   return _manualIntake(src).replace(/<div class="dfield"><label>Pricing method<\/label>[\s\S]*?<\/select><\/div>/, '<div></div>')
-    .replace(/<svg[^>]*>[\s\S]*?<\/svg> Read scale <span class="simtag">[\s\S]*?<\/span>/, 'Enter scale reading')
+    .replace(/<svg[^>]*>(?:(?!<svg)[\s\S])*?<\/svg> Read scale <span class="simtag">[\s\S]*?<\/span>/, 'Enter scale reading')
     .replace(/receipt e-mailed to customer <span class="simtag">[\s\S]*?<\/span>/, R2 ? 'receipt e-mailed to customer' : '');
 };
 const _indivPanel = indivPanel;
@@ -2489,6 +2520,14 @@ indivPanel = function (j, pend) {
   return h;
 };
 DEP.assets = (o => function () { return o().replace(/Individual \(scan each\)/, R2 ? 'Individual (scan each)' : 'Individual (serial numbers)').replace(/ <span class="tbc">Rule TBC<\/span>/, ''); })(DEP.assets);
+function dCountBatch(jid) {
+  const j = job(jid); const list = [];
+  j.lines.filter(l => MATERIALS[l.m].kind === 'it').forEach(l => { for (let i = 0; i < (l.qty || 0); i++) list.push({ type: l.m, serial: '— (count only)', make: '—', model: '—', cap: '—', tag: '—', ref: '' }); });
+  if (!list.length) { toast('No IT items recorded on this job'); return; }
+  A.registerAssets(jid, list, 'batch', 'Count-only batch'); toast('Count-only batch of ' + list.length + ' items registered for ' + jid); render();
+}
+window.dCountBatch = dCountBatch;
+DEP.assets = (o => function () { return o().replace(/onclick="toast\('Count-only batch: quantity and weight, no serials'\)"/, (m) => { const jid = (UI.dep.assetJob && job(UI.dep.assetJob)) ? UI.dep.assetJob : 'JOB-24790'; return `onclick="dCountBatch('${jid}')"`; }); })(DEP.assets);
 DEP.destroy = (o => function () { let h = o(); if (!R2) h = h.replace(/<div class="dfield"><label>CCTV camera<\/label><input[^>]*><\/div>/, '<div></div>'); return h; })(DEP.destroy);
 
 /* ---------- Customer app (R2): sign in, order, track ---------- */
@@ -2541,7 +2580,7 @@ if (R2) {
       const live = ['Scheduled', 'En route', 'On site'].includes(j.status);
       return `<p style="margin:0 0 6px"><a href="#" onclick="pGo('orders');return false">← My orders</a></p><h1 class="p-h1">${esc(site(j.site).name)} · ${fmtDate(j.date)}</h1><p class="p-lead"><span style="font-family:IBM Plex Mono,monospace">${j.id}</span> · ${j.req.map(reqText).join(', ')}</p>
       <section class="p-hero" style="grid-template-columns:1fr"><h2 style="margin:0 0 4px">${statusText[j.status] || j.status}</h2>${live && j.drv ? `<div class="k">${esc(drv(j.drv).name)} · ${j.status === 'En route' ? 'on the way since ' + (j.enRouteAt || '') + ' · booked ' + esc(j.window) : j.status === 'On site' ? 'arrived ' + (j.arrivedAt || '') : 'booked for ' + esc(j.window)}</div>` : ''}${pTrackBar(j)}</section>
-      <div class="p-grid" style="margin-top:20px"><div class="p-card"><h3>Progress</h3><ul class="timeline">${ev.map(e => `<li><time>${fmtDate(e.d).replace(/^\w+ /, '')} ${e.t}</time><b>${esc(({ 'Customer notified': 'Receipt e-mailed to you', 'Navigation started': 'Driver on the way', 'Arrived on site': 'Driver arrived' })[e.action] || e.action.replace('(simulated)', ''))}</b></li>`).join('')}</ul></div>
+      <div class="p-grid" style="margin-top:20px"><div class="p-card"><h3>Progress</h3><ul class="timeline">${ev.length ? '' : PTRACK.slice(0, STATUSES.indexOf(j.status) + 1).map(([s, l]) => `<li><time>${fmtDate(j.date).replace(/^\w+ /, '')}</time><b>${esc(l)}</b></li>`).join('')}${ev.map(e => `<li><time>${fmtDate(e.d).replace(/^\w+ /, '')} ${e.t}</time><b>${esc(({ 'Customer notified': 'Receipt e-mailed to you', 'Navigation started': 'Driver on the way', 'Arrived on site': 'Driver arrived' })[e.action] || e.action.replace('(simulated)', ''))}</b></li>`).join('')}</ul></div>
       <div style="display:flex;flex-direction:column;gap:20px"><div class="p-card"><h3>Certificate</h3>${j.cert ? `<button class="p-btn" style="width:100%;justify-content:center" onclick="showCert('${j.cert}')">${ic('cert', 16)} Download certificate ${j.cert}</button>` : '<p style="color:#6c7a75;margin:0">Available here once destruction is complete. We also e-mail it to you.</p>'}</div>
       <div class="p-card"><h3>Collection</h3><dl class="dl" style="grid-template-columns:120px 1fr;font-size:14px"><dt>Driver</dt><dd>${esc(drv(j.drv).name || '—')}</dd><dt>Collected</dt><dd>${j.collectedAt || '—'}</dd><dt>Signed by</dt><dd>${esc(j.signedBy || '—')}</dd><dt>Weight</dt><dd>${j.lines.length ? kg(jobKg(j)) : '—'}</dd><dt>IT items</dt><dd>${jobItems(j) || '—'}</dd></dl></div></div></div>`;
     }
@@ -2656,7 +2695,7 @@ return [
   notes: [['.drawer header', 'Declan and his van are assigned', 'left'], ['.drawer .timeline', 'Chain of custody: every step logged with time and person', 'left']] },
 { app: 'ops', t: 'Driver assignment', cap: 'Each driver’s stops, in the order the office sets',
   act: async () => { UI.ops.drawer = null; render(); await tap('Driver assignment', opsNav()); },
-  notes: [['#app-ops .route-card', 'Route A: Liffey Mutual added to Declan’s day', 'right'], [() => document.querySelector('#app-ops .route-card .mut[style*="font-size:12px"]'), 'The dispatcher sets the order of stops', 'bottom']] },
+  notes: [['#app-ops .route-card', 'Route A: Liffey Mutual added to Declan’s day', 'right'], [() => document.querySelector('#app-ops .route-card .mut[style*="font-size:12px"]'), 'The dispatcher sets the order with ▲ ▼', 'bottom']] },
 { app: 'drv', t: 'Declan’s jobs today', cap: 'Driver: today’s jobs on his phone',
   act: async () => { await go('drv'); },
   notes: [['#app-drv .dbody2 .dcard', 'New job added by the office', 'left'], ['#app-drv .stoprow.next', 'Next stop: Liffey Mutual', 'left']] },

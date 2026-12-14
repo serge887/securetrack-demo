@@ -525,7 +525,7 @@ body.client .drawer,body.client #modal,body.client #modal .box{transition:none!i
 <script>
 const REL = (() => { const q = new URLSearchParams(location.search).get('r'); if (q === '1' || q === '2') return +q; try { const s = localStorage.getItem('st-rel'); if (s === '1' || s === '2') return +s; } catch (e) {} return 1; })();
 try { localStorage.setItem('st-rel', REL); } catch (e) {}
-document.title = REL === 1 ? 'SecureTrack · Release 1 (MVP)' : 'SecureTrack · Release 2';
+document.title = REL === 1 ? 'SecureTrack · Release 1' : 'SecureTrack · Release 2';
 const CSTEP_COUNTS = {1: 30, 2: 31};
 const TS = () => (typeof DEMO !== 'undefined' && DEMO.fast ? 0.06 : 1);
 /* ===== SecureTrack prototype — shared demonstration data & business actions =====
@@ -2387,6 +2387,8 @@ const _ensureFlow = ensureFlow;
 ensureFlow = function (jid) { const f = _ensureFlow(jid); if (!DSTEPS.includes(f.step)) { f.step = DSTEPS[0]; f.contactOk = true; } return f; };
 dReadAll = (o => function () { o(); document.getElementById('toasts').innerHTML = ''; })(dReadAll);
 
+const _rOps = RENDERERS.ops;
+RENDERERS.ops = function (el) { _rOps(el); const f = [...el.querySelectorAll('.ops-nav > div')].find(d => /All data fictional/.test(d.textContent)); if (f) f.remove(); };
 const _rDrv = RENDERERS.drv;
 RENDERERS.drv = function (el) {
   _rDrv(el);
@@ -2567,7 +2569,7 @@ window.setRel = setRel;
 function relBadge() {
   const l = document.querySelector('.logo'); if (!l || l.querySelector('.relsw')) return;
   const b = (n, t) => `<button onclick="setRel(${n})" style="border:0;cursor:pointer;padding:4px 11px;border-radius:999px;font:600 12px Inter,sans-serif;${REL === n ? (n === 1 ? 'background:#085CFF;color:#fff' : 'background:#D3FD74;color:#1C1F1F') : 'background:transparent;color:#a9bdb4'}">${t}</button>`;
-  l.insertAdjacentHTML('beforeend', `<span class="relsw" title="Switch between the releases" style="margin-left:12px;display:inline-flex;gap:2px;padding:2px;border-radius:999px;background:rgba(255,255,255,.08);vertical-align:middle">${b(1, 'Release 1 · MVP')}${b(2, 'Release 2')}</span>`);
+  l.insertAdjacentHTML('beforeend', `<span class="relsw" title="Switch between the releases" style="margin-left:12px;display:inline-flex;gap:2px;padding:2px;border-radius:999px;background:rgba(255,255,255,.08);vertical-align:middle">${b(1, 'Release 1')}${b(2, 'Release 2')}</span>`);
 }
 
 /* ===== Visit log: who opened the prototype, when, which release, how far the walkthrough got =====
@@ -2628,7 +2630,7 @@ function visitsRender(loading) {
   const d = VISITS.data; const users = d ? d.users : [];
   const rel = (o, k) => (o && o[k]) || 0;
   const body = VISITS.err ? `<p style="color:#b02f22">${esc(VISITS.err)}</p>` : !d ? '<p class="mut">Loading…</p>' : !users.length ? '<p class="mut">No visits yet. Send people their personal links from the Links tab of the visits sheet.</p>' : `
-    <table class="t"><thead><tr><th>User</th><th class="num">Opens</th><th>First opened</th><th>Last opened</th><th class="num">Release 1</th><th class="num">Release 2</th><th>Furthest step R1 · R2</th><th>Country</th><th>Device</th></tr></thead><tbody>
+    <table class="t"><thead><tr><th>User</th><th class="num">Opens</th><th>First opened</th><th>Last opened</th><th class="num">Release 1</th><th class="num">Release 2</th><th>Furthest step Release 1 · Release 2</th><th>Country</th><th>Device</th></tr></thead><tbody>
     ${users.map((u, i) => `<tr class="click" onclick="visitsToggle(${i})"><td><b>${esc(u.user)}</b></td><td class="num">${u.opens}</td><td>${vfmt(u.first)}</td><td>${vfmt(u.last)} <span class="mut" style="font-size:12px">${vago(u.last)}</span></td><td class="num">${rel(u.releases, 'Release 1')}</td><td class="num">${rel(u.releases, 'Release 2')}</td><td>${rel(u.furthest, 'Release 1') ? rel(u.furthest, 'Release 1') + ' / ' + CSTEP_COUNTS[1] : '—'} · ${rel(u.furthest, 'Release 2') ? rel(u.furthest, 'Release 2') + ' / ' + CSTEP_COUNTS[2] : '—'}</td><td>${esc((u.countries || []).join(', ') || '—')}</td><td>${esc((u.devices || []).join(', '))}</td></tr>
       ${VISITS.open === i ? `<tr><td colspan="9" style="background:#f6f8f7;padding:8px 14px">${(u.visits || []).map(v => `<div style="font-size:12.5px;padding:2px 0">${vfmt(v.t)} · ${esc(v.release)} · ${esc(v.device)} · ${esc(v.country || '—')} <span class="mut">(${esc(v.tz)})</span></div>`).join('') || '<span class="mut">No opens recorded</span>'}</td></tr>` : ''}`).join('')}</tbody></table>`;
   openModal(`<div style="padding:20px 22px;min-width:860px"><div style="display:flex;align-items:center;gap:10px;margin-bottom:12px"><h2 style="margin:0;font-size:19px">Who opened the prototype</h2><span class="mut" style="font-size:12.5px">${d ? d.total + ' events · updated ' + vfmt(d.updated) : ''}</span>
@@ -2642,7 +2644,7 @@ const opsNav = () => document.querySelector('.ops-nav');
 return [
 { app: 'ops', t: 'Operations: the job list', cap: 'Release 1 · Operations starts from the job list',
   act: async () => { switchApp('ops'); await tap('Jobs', opsNav()); },
-  notes: [['#apps', 'Three apps in R1: office, driver (phone browser) and depot', 'bottom'], ['.ops-nav', 'Jobs, driver assignment, customers, containers, export', 'right'], ['#app-ops .chips', 'Filter jobs by status; search by job, customer or PO', 'bottom']] },
+  notes: [['#apps', 'Three apps in Release 1: office, driver (phone browser) and depot', 'bottom'], ['.ops-nav', 'Jobs, driver assignment, customers, containers, export', 'right'], ['#app-ops .chips', 'Filter jobs by status; search by job, customer or PO', 'bottom']] },
 { app: 'ops', t: 'A customer phones in', cap: 'Liffey Mutual phones: the office enters the job',
   act: async () => { await tap('New job', null, 'button'); },
   notes: [['#modal .frow', 'Customer, site, date, PO — entered by the office', 'right'], [() => document.querySelector('#modal .card'), 'What to collect: 6 consoles, 12 drives, 4 laptops', 'right'], [() => findEl('Create job', null, 'button'), 'One click creates the job', 'top']] },
@@ -2738,7 +2740,7 @@ const opsNav = () => document.querySelector('.ops-nav');
 return [
 { app: 'ops', t: 'The operations overview', cap: 'Release 2 · Operations: the whole day on one screen',
   act: async () => { switchApp('ops'); await tap('Overview', opsNav()); },
-  notes: [['#apps', 'Four apps in R2: office, driver, customer app, depot', 'bottom'], ['#app-ops .kpis', 'Jobs today, weight collected, drivers out, problems, certificates', 'bottom'], ['#app-ops .map-wrap', 'Where each driver is (from their phone)', 'in'], ['#app-ops .alerts', 'Delayed, failed and cancelled jobs to act on', 'in']] },
+  notes: [['#apps', 'Four apps in Release 2: office, driver, customer app, depot', 'bottom'], ['#app-ops .kpis', 'Jobs today, weight collected, drivers out, problems, certificates', 'bottom'], ['#app-ops .map-wrap', 'Where each driver is (from their phone)', 'in'], ['#app-ops .alerts', 'Delayed, failed and cancelled jobs to act on', 'in']] },
 { app: 'ptl', t: 'The customer app', cap: 'Customer app: Aoife signs in',
   act: async () => { await go('ptl'); },
   notes: [['#app-ptl .p-card', 'Login created by Thorntons for each customer contact', 'right']] },
@@ -2891,7 +2893,7 @@ clReset = function () {
   Object.assign(UI, { ops: { screen: OPS_HOME, drawer: null, jobFilter: 'All', q: '' }, drv: { screen: 'route', job: null }, ptl: { screen: REL === 2 ? 'login' : 'dash' }, dep: { screen: 'arrivals' } });
   closeModal(); UI.app = 'ops'; render(); document.getElementById('toasts').innerHTML = '';
 };
-clIntro = function () { ANNO.cap = { n: '▶', text: REL === 1 ? 'Release 1 (MVP): the office enters a phone booking, the driver collects, the depot destroys and the certificate is e-mailed. Press Next to follow it, or switch to Release 2 at the top.' : 'Release 2: the customer orders in the app, the office sees driver status and location, QR scanning, no-signal mode and billing export. Press Next to follow it, or switch to Release 1 at the top.' }; drawAnno(); };
+clIntro = function () { ANNO.cap = { n: '▶', text: REL === 1 ? 'Release 1: the office enters a phone booking, the driver collects, the depot destroys and the certificate is e-mailed. Press Next to follow it, or switch to Release 2 at the top.' : 'Release 2: the customer orders in the app, the office sees driver status and location, QR scanning, no-signal mode and billing export. Press Next to follow it, or switch to Release 1 at the top.' }; drawAnno(); };
 clRun = (o => function (k) { TRACK.max = Math.max(TRACK.max, k); return o(k); })(clRun);
 
 document.querySelector('.logo').insertAdjacentHTML('afterbegin', LOGO(22));

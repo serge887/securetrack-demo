@@ -2601,7 +2601,7 @@ function setRel(n) {
   if (n === REL) return;
   try { localStorage.setItem('st-rel', n); } catch (e) {}
   const q = new URLSearchParams(location.search); q.set('r', n);
-  if (typeof trackFlush === 'function') trackFlush();
+  if (typeof trackFlush === 'function') trackFlush(true);
   location.search = q.toString();
 }
 window.setRel = setRel;
@@ -2628,21 +2628,23 @@ const TRACK = { url: null, user: null, vid: null, max: -1, sent: -1, off: false 
   } catch (e) { TRACK.vid = Math.random().toString(36).slice(2, 8); }
   TRACK.user = u || ('Anonymous ' + TRACK.vid);
   try { TRACK.off = !!(q.get('admin') || localStorage.getItem('st-admin')); } catch (e) {}
-  fetch('config.json', { cache: 'no-store' }).then(r => r.json()).then(async c => { if (c && /^https:\/\/script\.google\.com\//.test(c.trackUrl || '')) { TRACK.url = c.trackUrl; if (!TRACK.off) TRACK.country = await trackCountry(); trackSend('open'); } }).catch(() => {});
+  fetch('config.json', { cache: 'no-store' }).then(r => r.json()).then(async c => { if (c && /^https:\/\/script\.google\.com\//.test(c.trackUrl || '')) { TRACK.url = c.trackUrl; if (!TRACK.off) TRACK.country = await trackCountry(); let first = true; try { first = !sessionStorage.getItem('st-session'); sessionStorage.setItem('st-session', '1'); } catch (e) {} trackSend(first ? 'open' : 'view'); } }).catch(() => {});
 })();
 function trackCountry() {
   try { const c = sessionStorage.getItem('st-country'); if (c) return Promise.resolve(c); } catch (e) {}
   const look = fetch('https://get.geojs.io/v1/ip/country.json', { cache: 'no-store' }).then(r => r.json()).then(j => { const n = (j && (j.name || j.country)) || ''; try { sessionStorage.setItem('st-country', n); } catch (e) {} return n; }).catch(() => '');
   return Promise.race([look, new Promise(r => setTimeout(() => r(''), 3000))]);
 }
-function trackSend(event, extra) {
+function trackSend(event, extra, beacon) {
   if (!TRACK.url || TRACK.off) return;
   const body = JSON.stringify(Object.assign({ event, user: TRACK.user, visitor: TRACK.vid, release: 'Release ' + REL, device: /Mobi|Android|iPhone|iPad/.test(navigator.userAgent) ? 'Mobile' : 'Desktop', page: location.pathname, tz: (Intl.DateTimeFormat().resolvedOptions().timeZone || ''), country: TRACK.country || '' }, extra || {}));
+  if (beacon && navigator.sendBeacon) { try { if (navigator.sendBeacon(TRACK.url, new Blob([body], { type: 'text/plain' }))) return; } catch (e) {} }
   try { fetch(TRACK.url, { method: 'POST', mode: 'no-cors', keepalive: true, headers: { 'Content-Type': 'text/plain' }, body }); } catch (e) {}
 }
-function trackFlush() { if (TRACK.max >= 0 && TRACK.max !== TRACK.sent) { TRACK.sent = TRACK.max; trackSend('progress', { step: TRACK.max + 1 }); } }
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') trackFlush(); });
-window.addEventListener('pagehide', trackFlush);
+function trackFlush(beacon) { if (TRACK.max >= 0 && TRACK.max > TRACK.sent) { TRACK.sent = TRACK.max; trackSend('progress', { step: TRACK.max + 1 }, beacon); } }
+function trackStep(k) { if (k <= TRACK.max) return; TRACK.max = k; clearTimeout(TRACK.tm); TRACK.tm = setTimeout(() => trackFlush(false), 4000); }
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') trackFlush(true); });
+window.addEventListener('pagehide', () => trackFlush(true));
 
 /* ===== Visits page (owner only): open with ?admin=<key>. The key is checked by the visit-log web app. ===== */
 const VISITS = { key: null, data: null, open: null, err: null };
@@ -2938,7 +2940,7 @@ clReset = function () {
   closeModal(); UI.app = 'ops'; render(); document.getElementById('toasts').innerHTML = '';
 };
 clIntro = function () { ANNO.cap = { n: '▶', text: REL === 1 ? 'Release 1: the office enters a phone booking, the driver collects, the depot destroys and the certificate is e-mailed. Press Next to follow it, or switch to Release 2 at the top.' : 'Release 2: the customer orders in the app, the office sees driver status and location, QR scanning, no-signal mode and billing export. Press Next to follow it, or switch to Release 1 at the top.' }; drawAnno(); };
-clRun = (o => function (k) { TRACK.max = Math.max(TRACK.max, k); return o(k); })(clRun);
+clRun = (o => function (k) { trackStep(k); return o(k); })(clRun);
 
 document.querySelector('.logo').insertAdjacentHTML('afterbegin', LOGO(22));
 relBadge();

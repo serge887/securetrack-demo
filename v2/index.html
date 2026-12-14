@@ -2550,7 +2550,7 @@ function relBadge() {
 
 /* ===== Visit log: who opened the prototype, when, which release, how far the walkthrough got =====
    Sends to the Google Apps Script web app named in config.json (next to this page). Nothing is sent if it is not set. */
-const TRACK = { url: null, user: null, vid: null, max: -1, sent: -1 };
+const TRACK = { url: null, user: null, vid: null, max: -1, sent: -1, off: false };
 (function () {
   const q = new URLSearchParams(location.search); let u = (q.get('u') || '').trim();
   try {
@@ -2559,16 +2559,54 @@ const TRACK = { url: null, user: null, vid: null, max: -1, sent: -1 };
     localStorage.setItem('st-vid', TRACK.vid);
   } catch (e) { TRACK.vid = Math.random().toString(36).slice(2, 8); }
   TRACK.user = u || ('Anonymous ' + TRACK.vid);
+  try { TRACK.off = !!(q.get('admin') || localStorage.getItem('st-admin')); } catch (e) {}
   fetch('config.json', { cache: 'no-store' }).then(r => r.json()).then(c => { if (c && /^https:\/\/script\.google\.com\//.test(c.trackUrl || '')) { TRACK.url = c.trackUrl; trackSend('open'); } }).catch(() => {});
 })();
 function trackSend(event, extra) {
-  if (!TRACK.url) return;
+  if (!TRACK.url || TRACK.off) return;
   const body = JSON.stringify(Object.assign({ event, user: TRACK.user, visitor: TRACK.vid, release: 'Release ' + REL, device: /Mobi|Android|iPhone|iPad/.test(navigator.userAgent) ? 'Mobile' : 'Desktop', page: location.pathname, tz: (Intl.DateTimeFormat().resolvedOptions().timeZone || '') }, extra || {}));
   try { fetch(TRACK.url, { method: 'POST', mode: 'no-cors', keepalive: true, headers: { 'Content-Type': 'text/plain' }, body }); } catch (e) {}
 }
 function trackFlush() { if (TRACK.max >= 0 && TRACK.max !== TRACK.sent) { TRACK.sent = TRACK.max; trackSend('progress', { step: TRACK.max + 1 }); } }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') trackFlush(); });
 window.addEventListener('pagehide', trackFlush);
+
+/* ===== Visits page (owner only): open with ?admin=<key>. The key is checked by the visit-log web app. ===== */
+const VISITS = { key: null, data: null, open: null, err: null };
+(function () {
+  const q = new URLSearchParams(location.search); const k = q.get('admin');
+  try { if (k) { localStorage.setItem('st-admin', k); } VISITS.key = k || localStorage.getItem('st-admin'); } catch (e) { VISITS.key = k; }
+})();
+function visitsButton() {
+  if (!VISITS.key) return;
+  document.querySelector('.tb-right').insertAdjacentHTML('afterbegin', `<button class="tb-btn primary" onclick="visitsOpen()" title="Who opened the prototype">Visits</button>`);
+}
+const vfmt = t => t ? new Date(t).toLocaleString('en-IE', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—';
+const vago = t => { if (!t) return ''; const m = Math.round((Date.now() - t) / 60000); return m < 60 ? m + ' min ago' : m < 1440 ? Math.round(m / 60) + ' h ago' : Math.round(m / 1440) + ' d ago'; };
+async function visitsLoad() {
+  VISITS.err = null; visitsRender(true);
+  try {
+    const c = await fetch('config.json', { cache: 'no-store' }).then(r => r.json());
+    const r = await fetch(c.trackUrl + '?key=' + encodeURIComponent(VISITS.key), { cache: 'no-store' });
+    const txt = await r.text();
+    try { VISITS.data = JSON.parse(txt); } catch (e) { VISITS.err = 'The visit log did not accept the admin key.'; }
+  } catch (e) { VISITS.err = 'Could not reach the visit log.'; }
+  visitsRender();
+}
+function visitsOpen() { visitsRender(true); visitsLoad(); }
+window.visitsOpen = visitsOpen; window.visitsLoad = visitsLoad;
+window.visitsToggle = i => { VISITS.open = VISITS.open === i ? null : i; visitsRender(); };
+function visitsRender(loading) {
+  const d = VISITS.data; const users = d ? d.users : [];
+  const rel = (o, k) => (o && o[k]) || 0;
+  const body = VISITS.err ? `<p style="color:#b02f22">${esc(VISITS.err)}</p>` : !d ? '<p class="mut">Loading…</p>' : !users.length ? '<p class="mut">No visits yet. Send people their personal links from the Links tab of the visits sheet.</p>' : `
+    <table class="t"><thead><tr><th>User</th><th class="num">Opens</th><th>First opened</th><th>Last opened</th><th class="num">Release 1</th><th class="num">Release 2</th><th>Furthest step R1 · R2</th><th>Device</th></tr></thead><tbody>
+    ${users.map((u, i) => `<tr class="click" onclick="visitsToggle(${i})"><td><b>${esc(u.user)}</b></td><td class="num">${u.opens}</td><td>${vfmt(u.first)}</td><td>${vfmt(u.last)} <span class="mut" style="font-size:12px">${vago(u.last)}</span></td><td class="num">${rel(u.releases, 'Release 1')}</td><td class="num">${rel(u.releases, 'Release 2')}</td><td>${rel(u.furthest, 'Release 1') ? rel(u.furthest, 'Release 1') + ' / 28' : '—'} · ${rel(u.furthest, 'Release 2') ? rel(u.furthest, 'Release 2') + ' / 31' : '—'}</td><td>${esc((u.devices || []).join(', '))}</td></tr>
+      ${VISITS.open === i ? `<tr><td colspan="8" style="background:#f6f8f7;padding:8px 14px">${(u.visits || []).map(v => `<div style="font-size:12.5px;padding:2px 0">${vfmt(v.t)} · ${esc(v.release)} · ${esc(v.device)} · <span class="mut">${esc(v.tz)}</span></div>`).join('') || '<span class="mut">No opens recorded</span>'}</td></tr>` : ''}`).join('')}</tbody></table>`;
+  openModal(`<div style="padding:20px 22px;min-width:860px"><div style="display:flex;align-items:center;gap:10px;margin-bottom:12px"><h2 style="margin:0;font-size:19px">Who opened the prototype</h2><span class="mut" style="font-size:12.5px">${d ? d.total + ' events · updated ' + vfmt(d.updated) : ''}</span>
+    <span style="margin-left:auto;display:flex;gap:8px"><button class="btn sm" onclick="visitsLoad()">${loading ? 'Loading…' : 'Refresh'}</button><button class="btn sm" onclick="closeModal()">Close</button></span></div>
+    ${body}<p class="mut" style="font-size:12px;margin:12px 0 0">Grouped by the name in each personal link (?u=…). Click a row for its visits. Your own visits in this browser are not logged.</p></div>`);
+}
 
 const CSTEPS = REL === 1 ? (() => {
 /* Release 1 (MVP) walkthrough: one phone booking, from job to certificate and Excel export */
@@ -2824,6 +2862,7 @@ clRun = (o => function (k) { TRACK.max = Math.max(TRACK.max, k); return o(k); })
 
 document.querySelector('.logo').insertAdjacentHTML('afterbegin', LOGO(22));
 relBadge();
+visitsButton();
 document.body.classList.add('client');
 boot(); clReset(); clIntro(); renderCtl();
 </script></body></html>

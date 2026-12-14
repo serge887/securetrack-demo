@@ -2607,8 +2607,13 @@ function setRel(n) {
 window.setRel = setRel;
 function relBadge() {
   const l = document.querySelector('.logo'); if (!l || l.querySelector('.relsw')) return;
-  const b = (n, t) => `<button onclick="setRel(${n})" style="border:0;cursor:pointer;padding:4px 11px;border-radius:999px;font:600 12px Inter,sans-serif;${REL === n ? (n === 1 ? 'background:#085CFF;color:#fff' : 'background:#D3FD74;color:#1C1F1F') : 'background:transparent;color:#a9bdb4'}">${t}</button>`;
-  l.insertAdjacentHTML('beforeend', `<span class="relsw" title="Switch between the releases" style="margin-left:12px;display:inline-flex;gap:2px;padding:2px;border-radius:999px;background:rgba(255,255,255,.08);vertical-align:middle">${b(1, 'Release 1')}${b(2, 'Release 2')}</span>`);
+  const b = (n, t, sub) => `<button onclick="setRel(${n})" title="Show ${t}" style="border:0;cursor:pointer;padding:6px 16px;border-radius:999px;font:600 14px Inter,sans-serif;line-height:1.1;text-align:left;${REL === n ? (n === 1 ? 'background:#085CFF;color:#fff;box-shadow:0 0 0 2px rgba(8,92,255,.35)' : 'background:#D3FD74;color:#1C1F1F;box-shadow:0 0 0 2px rgba(211,253,116,.35)') : 'background:rgba(255,255,255,.06);color:#e8f0f0'}">${t}<small style="display:block;font:500 10.5px Inter,sans-serif;opacity:.8">${sub}</small></button>`;
+  l.insertAdjacentHTML('beforeend', `<span class="relsw" style="margin-left:16px;display:inline-flex;align-items:center;gap:6px;padding:4px 4px 4px 12px;border-radius:999px;border:1.5px solid #D3FD74;background:rgba(211,253,116,.08);vertical-align:middle">
+    <span style="font:700 11px Inter,sans-serif;letter-spacing:.06em;text-transform:uppercase;color:#D3FD74;white-space:nowrap">Release&nbsp;⇄</span>${b(1, 'Release 1', 'Core system')}${b(2, 'Release 2', 'Customer app &amp; automation')}</span>`);
+  if (!sessionStorage.getItem('st-relhint')) {
+    try { sessionStorage.setItem('st-relhint', '1'); } catch (e) {}
+    const sw = l.querySelector('.relsw'); sw.animate([{ boxShadow: '0 0 0 0 rgba(211,253,116,.9)' }, { boxShadow: '0 0 0 12px rgba(211,253,116,0)' }], { duration: 1200, iterations: 4 });
+  }
 }
 
 /* ===== Visit log: who opened the prototype, when, which release, how far the walkthrough got =====

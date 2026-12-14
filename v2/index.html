@@ -526,6 +526,7 @@ body.client .drawer,body.client #modal,body.client #modal .box{transition:none!i
 const REL = (() => { const q = new URLSearchParams(location.search).get('r'); if (q === '1' || q === '2') return +q; try { const s = localStorage.getItem('st-rel'); if (s === '1' || s === '2') return +s; } catch (e) {} return 1; })();
 try { localStorage.setItem('st-rel', REL); } catch (e) {}
 document.title = REL === 1 ? 'SecureTrack · Release 1 (MVP)' : 'SecureTrack · Release 2';
+const CSTEP_COUNTS = {1: 30, 2: 31};
 const TS = () => (typeof DEMO !== 'undefined' && DEMO.fast ? 0.06 : 1);
 /* ===== SecureTrack prototype — shared demonstration data & business actions =====
    All data is fictional. All integrations (GPS, scales, RFID/QR, accounting, e-mail) are simulated. */
@@ -2268,6 +2269,7 @@ customerDetail = function (id) {
 };
 OPS_SCREENS.assets = (o => function () { const r = o(); r[1] = 'Search every registered device by serial number, asset tag, customer or job'; return r; })(OPS_SCREENS.assets);
 OPS_SCREENS.certs = (o => function () { const r = o(); r[2] = r[2].replace(/<td><button class="btn sm">View<\/button><\/td>/g, '<td style="white-space:nowrap"><button class="btn sm">View</button> <button class="btn sm" onclick="event.stopPropagation();toast(\'Certificate re-sent by e-mail (simulated)\')">Resend</button></td>'); return r; })(OPS_SCREENS.certs);
+OPS_SCREENS.customers = (o => function () { const r = o(); if (!UI.ops.cus) r[1] = S.customers.length + ' active accounts · existing customers, sites and containers imported at go-live'; return r; })(OPS_SCREENS.customers);
 delete OPS_SCREENS.compliance; delete OPS_SCREENS.insights; delete OPS_SCREENS.depot;
 
 /* reference lists (R2) */
@@ -2321,6 +2323,7 @@ document.head.insertAdjacentHTML('beforeend','<style>.pill.b-Approved,.pill.b-Ex
 const _jobDrawer = jobDrawer;
 jobDrawer = function (id) {
   const j = job(id); let h = _jobDrawer(id); if (!h) return h;
+  if (j.status !== 'Requested') h = h.replace('<div style="display:flex;gap:8px">', `<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" onclick="copyJob('${j.id}')">${ic('plus', 14)} Copy to a new date</button>`);
   if (!R2) {
     h = h.replace(/<div>(<svg[^>]*>[\s\S]*?<\/svg>) GPS [\s\S]*?(<svg[^>]*>[\s\S]*?<\/svg>) Seal/, '<div>$2 Seal');
     h = h.replace(/(<\/h2>[\s\S]*?<\/span>)<span class="pill[^"]*"[^>]*>[^<]*<\/span>/, '$1');
@@ -2349,6 +2352,13 @@ newJobModal = function () {
   <div class="field" style="margin-top:12px"><label>Notes for the driver</label><textarea id="nj-notes" rows="2" style="width:100%">${esc(MAIN_DEFAULT.notes)}</textarea></div>
   <div style="display:flex;gap:8px;margin-top:18px;justify-content:flex-end"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn pri" onclick="createPhoneJob()">Create job</button></div></div>`);
 };
+function copyJob(id) {
+  const s = job(id); const d = new Date(s.date + 'T12:00:00'); d.setDate(d.getDate() + 14);
+  const iso = d.toISOString().slice(0, 10);
+  const j = A.createRequest({ site: s.site, type: s.type, date: iso, window: s.window, source: 'Copied from ' + id, by: 'Orla Tierney', po: s.po, req: s.req.map(x => Object.assign({}, x)), containers: s.containers.slice(), notes: s.notes });
+  j.certOpt = s.certOpt; UI.ops.drawer = j.id; render(); toast(j.id + ' booked for ' + fmtDate(iso) + ' — copied from ' + id);
+}
+window.copyJob = copyJob;
 function createPhoneJob() {
   const siteId = document.getElementById('nj-site').value;
   const rep = (document.getElementById('nj-rep') || {}).value;
@@ -2382,7 +2392,9 @@ RENDERERS.drv = function (el) {
   _rDrv(el);
   const box = el.querySelector('.side-notes .n:last-child');
   if (box) box.innerHTML = R2 ? `<div style="font-size:12px;color:#9fb8ad;margin-bottom:8px">Simulated in this prototype</div>Phone camera (QR), phone location, maps hand-off.<div style="margin-top:10px"><button class="tb-btn" onclick="dToggleOffline()">${ic('sync', 13)} ${S.driver.offline ? 'Restore signal & sync' : 'Simulate loss of signal'}</button></div>`
-    : `<div style="font-size:12px;color:#9fb8ad;margin-bottom:8px">Simulated in this prototype</div>Phone camera and maps hand-off. Runs in the phone’s browser — no app to install.`;
+    : `<div style="font-size:12px;color:#9fb8ad;margin-bottom:8px">Simulated in this prototype</div>Phone camera and maps hand-off. Runs in the phone’s browser — no app to install.<div style="margin-top:10px"><button class="tb-btn" onclick="dToggleOffline()">${ic('sync', 13)} ${S.driver.offline ? 'Restore signal' : 'Simulate loss of signal'}</button></div>`;
+  const ob = el.querySelector('.offline-banner');
+  if (ob && !R2) ob.innerHTML = `${ic('sync', 15)} No signal · ${S.driver.queue.length} collection${S.driver.queue.length === 1 ? '' : 's'} waiting to send`;
 };
 
 const _drvJob = drvJob;
@@ -2420,6 +2432,7 @@ drvFlow = function (j, f) {
 const _drvDone = drvDone;
 drvDone = function (j) {
   let h = _drvDone(j);
+  if (!R2 && j.pendingSync) return h.replace('Saved offline', 'Saved on this phone').replace('Will sync automatically when signal returns', 'Waiting to send — nothing is lost. Send it as soon as there is signal.').replace(/<div class="dfoot">[\s\S]*<\/div>$/, `<div class="dfoot"><button class="big" onclick="dSendQueued()">${ic('sync', 18)} Send now</button><button class="big sec" onclick="S.driver.flow=null;dGo('route')">Back to route</button></div>`);
   if (!R2) h = h.replace(/Load sealed with <b>[^<]*<\/b> · ([^<]*)<br>Customer notified by e-mail <span class="simtag">[\s\S]*?<\/span>/, '$1 collected · the office sees it on the job now').replace(/<div class="dcard" style="font-size:14px"><svg[\s\S]*?<\/div><\/div>/, '</div>');
   else h = h.replace(/Load sealed with <b>[^<]*<\/b> · ([^<]*)<br>Customer notified by e-mail <span class="simtag">[\s\S]*?<\/span>/, '$1 collected<br>Receipt e-mailed to the customer').replace(/<br><svg[^>]*>[\s\S]*?<\/svg> GPS stamped <span class="simtag">[\s\S]*?<\/span>/, '').replace(/CCTV reference ([^<]*) <span class="simtag">[\s\S]*?<\/span>/, 'CCTV reference $1');
   return h;
@@ -2434,11 +2447,20 @@ A.completeCollection = (o => function (id, p) {
   }
 })(A.completeCollection);
 A.arrive = (o => function (id) { o(id); S.audit[S.audit.length - 1].detail = 'Location shared from the driver’s phone'; })(A.arrive);
-A.startJob = (o => function (id) { o(id); S.audit[S.audit.length - 1].detail = 'Status “On my way” · shown to the office and the customer'; })(A.startJob);
+A.startJob = (o => function (id) { o(id); job(id).enRouteAt = now(); S.audit[S.audit.length - 1].detail = 'Status “On my way” · shown to the office and the customer'; })(A.startJob);
 A.issueCert = (o => function (id) { const c = o(id); const e = S.audit[S.audit.length - 1]; e.detail = 'For ' + id + ' · e-mailed to ' + cus(job(id).cus).contact; return c; })(A.issueCert);
 A.intake = (o => function (p) { const it = o(p); const e = S.audit[S.audit.length - 1]; e.detail = e.detail.replace(' · SEAL MISMATCH', ''); return it; })(A.intake);
 
-dToggleOffline = (o => function () { o(); if (!S.driver.offline) { S.jobs.forEach(j => { if (j.pendingSync) j.pendingSync = false; }); render(); } })(dToggleOffline);
+if (R2) dToggleOffline = (o => function () { o(); if (!S.driver.offline) { S.jobs.forEach(j => { if (j.pendingSync) j.pendingSync = false; }); render(); } })(dToggleOffline);
+else dToggleOffline = function () { S.driver.offline = !S.driver.offline; toast(S.driver.offline ? 'No signal — completed collections are kept on the phone' : 'Signal back — waiting collections can be sent'); render(); };
+function dSendQueued() {
+  if (S.driver.offline) { toast('Still no signal — the collection stays safely on the phone'); return; }
+  const n = S.driver.queue.length;
+  S.driver.queue.forEach(q => { if (q.type === 'complete') A.completeCollection(q.job, q.payload); });
+  S.driver.queue = []; S.jobs.forEach(j => { if (j.pendingSync) j.pendingSync = false; });
+  toast(n + ' collection' + (n === 1 ? '' : 's') + ' sent to SecureTrack'); render();
+}
+window.dSendQueued = dSendQueued;
 
 /* ---------- Depot ---------- */
 const _routeIntake = routeIntake;
@@ -2516,7 +2538,7 @@ if (R2) {
       const ev = S.audit.filter(e => [j.id, j.intake, j.destruction, j.cert].includes(e.ref) && !/Status changed|CCTV|Approved|Billing|Invoice|scanned/.test(e.action));
       const live = ['Scheduled', 'En route', 'On site'].includes(j.status);
       return `<p style="margin:0 0 6px"><a href="#" onclick="pGo('orders');return false">← My orders</a></p><h1 class="p-h1">${esc(site(j.site).name)} · ${fmtDate(j.date)}</h1><p class="p-lead"><span style="font-family:IBM Plex Mono,monospace">${j.id}</span> · ${j.req.map(reqText).join(', ')}</p>
-      <section class="p-hero" style="grid-template-columns:1fr"><h2 style="margin:0 0 4px">${statusText[j.status] || j.status}</h2>${live && j.drv ? `<div class="k">${esc(drv(j.drv).name)} · ${j.status === 'En route' ? 'on the way to you' : j.status === 'On site' ? 'arrived ' + (j.arrivedAt || '') : 'booked for ' + esc(j.window)}</div>` : ''}${pTrackBar(j)}</section>
+      <section class="p-hero" style="grid-template-columns:1fr"><h2 style="margin:0 0 4px">${statusText[j.status] || j.status}</h2>${live && j.drv ? `<div class="k">${esc(drv(j.drv).name)} · ${j.status === 'En route' ? 'on the way since ' + (j.enRouteAt || '') + ' · booked ' + esc(j.window) : j.status === 'On site' ? 'arrived ' + (j.arrivedAt || '') : 'booked for ' + esc(j.window)}</div>` : ''}${pTrackBar(j)}</section>
       <div class="p-grid" style="margin-top:20px"><div class="p-card"><h3>Progress</h3><ul class="timeline">${ev.map(e => `<li><time>${fmtDate(e.d).replace(/^\w+ /, '')} ${e.t}</time><b>${esc(({ 'Customer notified': 'Receipt e-mailed to you', 'Navigation started': 'Driver on the way', 'Arrived on site': 'Driver arrived' })[e.action] || e.action.replace('(simulated)', ''))}</b></li>`).join('')}</ul></div>
       <div style="display:flex;flex-direction:column;gap:20px"><div class="p-card"><h3>Certificate</h3>${j.cert ? `<button class="p-btn" style="width:100%;justify-content:center" onclick="showCert('${j.cert}')">${ic('cert', 16)} Download certificate ${j.cert}</button>` : '<p style="color:#6c7a75;margin:0">Available here once destruction is complete. We also e-mail it to you.</p>'}</div>
       <div class="p-card"><h3>Collection</h3><dl class="dl" style="grid-template-columns:120px 1fr;font-size:14px"><dt>Driver</dt><dd>${esc(drv(j.drv).name || '—')}</dd><dt>Collected</dt><dd>${j.collectedAt || '—'}</dd><dt>Signed by</dt><dd>${esc(j.signedBy || '—')}</dd><dt>Weight</dt><dd>${j.lines.length ? kg(jobKg(j)) : '—'}</dd><dt>IT items</dt><dd>${jobItems(j) || '—'}</dd></dl></div></div></div>`;
@@ -2607,7 +2629,7 @@ function visitsRender(loading) {
   const rel = (o, k) => (o && o[k]) || 0;
   const body = VISITS.err ? `<p style="color:#b02f22">${esc(VISITS.err)}</p>` : !d ? '<p class="mut">Loading…</p>' : !users.length ? '<p class="mut">No visits yet. Send people their personal links from the Links tab of the visits sheet.</p>' : `
     <table class="t"><thead><tr><th>User</th><th class="num">Opens</th><th>First opened</th><th>Last opened</th><th class="num">Release 1</th><th class="num">Release 2</th><th>Furthest step R1 · R2</th><th>Country</th><th>Device</th></tr></thead><tbody>
-    ${users.map((u, i) => `<tr class="click" onclick="visitsToggle(${i})"><td><b>${esc(u.user)}</b></td><td class="num">${u.opens}</td><td>${vfmt(u.first)}</td><td>${vfmt(u.last)} <span class="mut" style="font-size:12px">${vago(u.last)}</span></td><td class="num">${rel(u.releases, 'Release 1')}</td><td class="num">${rel(u.releases, 'Release 2')}</td><td>${rel(u.furthest, 'Release 1') ? rel(u.furthest, 'Release 1') + ' / 28' : '—'} · ${rel(u.furthest, 'Release 2') ? rel(u.furthest, 'Release 2') + ' / 31' : '—'}</td><td>${esc((u.countries || []).join(', ') || '—')}</td><td>${esc((u.devices || []).join(', '))}</td></tr>
+    ${users.map((u, i) => `<tr class="click" onclick="visitsToggle(${i})"><td><b>${esc(u.user)}</b></td><td class="num">${u.opens}</td><td>${vfmt(u.first)}</td><td>${vfmt(u.last)} <span class="mut" style="font-size:12px">${vago(u.last)}</span></td><td class="num">${rel(u.releases, 'Release 1')}</td><td class="num">${rel(u.releases, 'Release 2')}</td><td>${rel(u.furthest, 'Release 1') ? rel(u.furthest, 'Release 1') + ' / ' + CSTEP_COUNTS[1] : '—'} · ${rel(u.furthest, 'Release 2') ? rel(u.furthest, 'Release 2') + ' / ' + CSTEP_COUNTS[2] : '—'}</td><td>${esc((u.countries || []).join(', ') || '—')}</td><td>${esc((u.devices || []).join(', '))}</td></tr>
       ${VISITS.open === i ? `<tr><td colspan="9" style="background:#f6f8f7;padding:8px 14px">${(u.visits || []).map(v => `<div style="font-size:12.5px;padding:2px 0">${vfmt(v.t)} · ${esc(v.release)} · ${esc(v.device)} · ${esc(v.country || '—')} <span class="mut">(${esc(v.tz)})</span></div>`).join('') || '<span class="mut">No opens recorded</span>'}</td></tr>` : ''}`).join('')}</tbody></table>`;
   openModal(`<div style="padding:20px 22px;min-width:860px"><div style="display:flex;align-items:center;gap:10px;margin-bottom:12px"><h2 style="margin:0;font-size:19px">Who opened the prototype</h2><span class="mut" style="font-size:12.5px">${d ? d.total + ' events · updated ' + vfmt(d.updated) : ''}</span>
     <span style="margin-left:auto;display:flex;gap:8px"><button class="btn sm" onclick="visitsLoad()">${loading ? 'Loading…' : 'Refresh'}</button><button class="btn sm" onclick="closeModal()">Close</button></span></div>
@@ -2632,7 +2654,7 @@ return [
   notes: [['.drawer header', 'Declan and his van are assigned', 'left'], ['.drawer .timeline', 'Chain of custody: every step logged with time and person', 'left']] },
 { app: 'ops', t: 'Driver assignment', cap: 'Each driver’s stops, in the order the office sets',
   act: async () => { UI.ops.drawer = null; render(); await tap('Driver assignment', opsNav()); },
-  notes: [['#app-ops .route-card', 'Route A: Liffey Mutual added to Declan’s day', 'right'], [() => document.querySelector('#app-ops .route-card .mut[style*="font-size:12px"]'), 'Stops moved up or down by hand — no optimiser in R1', 'bottom']] },
+  notes: [['#app-ops .route-card', 'Route A: Liffey Mutual added to Declan’s day', 'right'], [() => document.querySelector('#app-ops .route-card .mut[style*="font-size:12px"]'), 'The dispatcher sets the order of stops', 'bottom']] },
 { app: 'drv', t: 'Declan’s jobs today', cap: 'Driver: today’s jobs on his phone',
   act: async () => { await go('drv'); },
   notes: [['#app-drv .dbody2 .dcard', 'New job added by the office', 'left'], ['#app-drv .stoprow.next', 'Next stop: Liffey Mutual', 'left']] },
@@ -2647,7 +2669,7 @@ return [
   notes: [[() => document.querySelector('#app-drv .conrow.ok'), 'Each container number recorded against the job', 'left']] },
 { app: 'drv', t: 'Weights', cap: 'Weights typed in for each container',
   act: async () => { await tap('Continue to weights'); dReadAll(); },
-  notes: [[cardBy('#app-drv .dcard', 'Weight per container'), 'Weight from the scale, typed in', 'left'], [() => document.querySelector('#app-drv .dfoot'), 'Total weight for the job', 'left']] },
+  notes: [[cardBy('#app-drv .dcard', 'Weight per container'), 'Weight entered for each container', 'left'], [() => document.querySelector('#app-drv .dfoot'), 'Total weight for the job', 'left']] },
 { app: 'drv', t: 'Anything extra', cap: 'Extra material handed over on the day',
   act: async () => { await tap('Continue', null, '.dfoot button'); dAddExtra('PAPER'); },
   notes: [[() => document.querySelector('#app-drv .dbody2 > div[style*="grid"]'), 'Unbooked items added in one tap', 'left']] },
@@ -2657,8 +2679,11 @@ return [
 { app: 'drv', t: 'Customer signs', cap: 'The customer signs on the phone',
   act: async () => { await tap('Continue to sign-off'); await drawSignature(); },
   notes: [[cardBy('#app-drv .dcard', 'Collection summary'), 'Containers, weight and items being taken', 'left'], ['#sigpad', 'Customer’s signature — the legal hand-over', 'left']] },
-{ app: 'drv', t: 'Collection complete', cap: 'Done — the office sees it straight away',
-  act: async () => { await tap('Complete collection'); },
+{ app: 'drv', t: 'No signal in the basement', cap: 'No signal: the collection is kept safely on the phone',
+  act: async () => { dToggleOffline(); await tap('Complete collection'); },
+  notes: [['#app-drv .offline-banner', 'No signal — 1 collection waiting', 'left'], ['#app-drv .dbody2 .dcard', 'Nothing is lost', 'left']] },
+{ app: 'drv', t: 'Signal back: sent', cap: 'Back in signal: one tap sends it — the office sees it straight away',
+  act: async () => { dToggleOffline(); await tap('Send now'); },
   notes: [['#app-drv .dbody2 .dcard', 'Signed, weighed, time recorded', 'left']] },
 { app: 'ops', t: 'The office sees it', cap: 'The job page now shows what was collected',
   act: async () => { await go('ops'); await tap('Jobs', opsNav()); openJob(M()); await waitReal(300); },
@@ -2701,7 +2726,10 @@ return [
   notes: [[() => findEl('Last export', null, 'span'), 'completed-jobs-2026-12-01.xlsx — ready for finance', 'bottom']] },
 { app: 'ops', t: 'One record, end to end', cap: 'The job page: chain of custody from phone call to certificate',
   act: async () => { openJob(M()); await waitReal(300); const t = document.querySelector('.drawer .timeline'); if (t) t.scrollIntoView({ block: 'start' }); },
-  notes: [['.drawer .timeline', 'Every step: who, when, which app', 'left']] }
+  notes: [['.drawer .timeline', 'Every step: who, when, which app', 'left']] },
+{ app: 'ops', t: 'Book the next collection', cap: 'Regular customer: the next collection booked in one click',
+  act: async () => { await tap('Copy to a new date'); },
+  notes: [['.drawer header', 'A new job two weeks later, same site, containers and materials', 'left']] }
 ];
 
 })() : (() => {

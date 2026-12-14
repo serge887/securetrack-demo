@@ -2602,6 +2602,7 @@ function setRel(n) {
   try { localStorage.setItem('st-rel', n); } catch (e) {}
   const q = new URLSearchParams(location.search); q.set('r', n);
   if (typeof trackFlush === 'function') trackFlush(true);
+  if (typeof trackBatch === 'function') trackBatch(true);
   location.search = q.toString();
 }
 window.setRel = setRel;
@@ -2646,6 +2647,54 @@ function trackStep(k) { if (k <= TRACK.max) return; TRACK.max = k; clearTimeout(
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') trackFlush(true); });
 window.addEventListener('pagehide', () => trackFlush(true));
 
+/* ===== Journey: page views and clicks, batched ===== */
+TRACK.buf = []; TRACK.lastScreen = '';
+const APP_NAMES = { ops: 'Operations', drv: 'Driver app', ptl: 'Customer app', dep: 'Depot' };
+function trackScreen() {
+  try {
+    const a = UI.app; let s = '';
+    if (a === 'ops') { s = (OPS_NAV.flatMap(g => g[1]).find(x => x[0] === UI.ops.screen) || [0, 0, UI.ops.screen])[2]; if (UI.ops.drawer) s += ' › job ' + UI.ops.drawer; if (UI.ops.con) s += ' › container ' + UI.ops.con; if (UI.ops.cus) s += ' › customer'; }
+    else if (a === 'drv') { s = UI.drv.screen === 'route' ? "Today's jobs" : UI.drv.screen === 'done' ? 'Collection complete' : (S.driver.flow && UI.drv.job && job(UI.drv.job) && job(UI.drv.job).status === 'On site' ? 'Collection · ' + (DSTEP_LABEL[S.driver.flow.step] || S.driver.flow.step) : 'Job details'); }
+    else if (a === 'ptl') { s = S.flags.ptlIn ? ({ orders: 'My orders', request: 'Order a collection', track: 'Order details' })[UI.ptl.screen] || UI.ptl.screen : 'Sign in'; }
+    else if (a === 'dep') { s = ({ arrivals: 'Arrivals', intake: 'New intake', assets: 'Asset registration', destroy: 'Destruction' })[UI.dep.screen] || UI.dep.screen; }
+    const m = document.getElementById('modal'); if (m && m.classList.contains('open')) { const h = m.querySelector('h2,h3,b'); s += ' › ' + (h ? h.textContent.trim().slice(0, 40) : 'dialog'); }
+    return APP_NAMES[a] + ' › ' + s;
+  } catch (e) { return UI.app; }
+}
+function trackPush(event, detail) {
+  if (TRACK.off) return;
+  TRACK.buf.push({ event, screen: trackScreen(), detail: detail || '', t: Date.now(), release: 'Release ' + REL });
+  if (TRACK.buf.length >= 25) trackBatch(false);
+}
+function trackBatch(beacon) {
+  if (!TRACK.url || TRACK.off || !TRACK.buf.length) return;
+  const batch = TRACK.buf.splice(0, TRACK.buf.length);
+  const body = JSON.stringify({ batch, user: TRACK.user, visitor: TRACK.vid, release: 'Release ' + REL, device: /Mobi|Android|iPhone|iPad/.test(navigator.userAgent) ? 'Mobile' : 'Desktop', page: location.pathname, tz: (Intl.DateTimeFormat().resolvedOptions().timeZone || ''), country: TRACK.country || '' });
+  if (beacon && navigator.sendBeacon) { try { if (navigator.sendBeacon(TRACK.url, new Blob([body], { type: 'text/plain' }))) return; } catch (e) {} }
+  try { fetch(TRACK.url, { method: 'POST', mode: 'no-cors', keepalive: true, headers: { 'Content-Type': 'text/plain' }, body }); } catch (e) {}
+}
+setInterval(() => trackBatch(false), 10000);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') trackBatch(true); });
+window.addEventListener('pagehide', () => trackBatch(true));
+function trackAfterRender() { const s = trackScreen(); if (s !== TRACK.lastScreen) { TRACK.lastScreen = s; trackPush('page'); } }
+document.addEventListener('click', e => {
+  if (!e.isTrusted) return;
+  const el = e.target.closest('button,a,tr.click,.stoprow,.chip,.opt,.conrow,.pipe,.arr,input[type=checkbox],select,#sigpad');
+  if (!el) return;
+  let label;
+  if (el.id === 'sigpad') label = 'Signature pad';
+  else if (el.matches('tr,.stoprow,.arr,.conrow,.opt,.pipe') && el.querySelector('b')) label = el.querySelector('b').innerText;
+  else if (el.matches('select')) label = (el.closest('.field,.dfield,.p-field')?.querySelector('label')?.innerText || 'Select') + ' (dropdown)';
+  else if (el.matches('input[type=checkbox]')) label = (el.closest('label')?.innerText || el.closest('tr')?.querySelector('td:nth-child(2)')?.innerText || 'Checkbox') + ' (tick)';
+  else { const c = el.cloneNode(true); c.querySelectorAll('kbd,.cnt,.c,svg').forEach(x => x.remove()); label = el.getAttribute('title') || c.textContent || el.value || el.tagName; }
+  label = String(label).replace(/\s+/g, ' ').trim().slice(0, 60);
+  if (el.closest('#capbar')) label = 'Walkthrough: ' + label + ' (step ' + (DEMO.i + 2) + ')';
+  else if (el.closest('.relsw')) label = 'Release switch: ' + label;
+  else if (el.closest('#apps')) label = 'App switch: ' + label;
+  trackPush('click', label);
+  setTimeout(trackAfterRender, 400);
+}, true);
+
 /* ===== Visits page (owner only): open with ?admin=<key>. The key is checked by the visit-log web app. ===== */
 const VISITS = { key: null, data: null, open: null, err: null };
 (function () {
@@ -2676,13 +2725,27 @@ function visitsRender(loading) {
   const d = VISITS.data; const users = d ? d.users : [];
   const rel = (o, k) => (o && o[k]) || 0;
   const body = VISITS.err ? `<p style="color:#b02f22">${esc(VISITS.err)}</p>` : !d ? '<p class="mut">Loading…</p>' : !users.length ? '<p class="mut">No visits yet. Send people their personal links from the Links tab of the visits sheet.</p>' : `
-    <table class="t"><thead><tr><th>User</th><th class="num">Opens</th><th>First opened</th><th>Last opened</th><th class="num">Release 1</th><th class="num">Release 2</th><th>Furthest step Release 1 · Release 2</th><th>Country</th><th>Device</th></tr></thead><tbody>
-    ${users.map((u, i) => `<tr class="click" onclick="visitsToggle(${i})"><td><b>${esc(u.user)}</b></td><td class="num">${u.opens}</td><td>${vfmt(u.first)}</td><td>${vfmt(u.last)} <span class="mut" style="font-size:12px">${vago(u.last)}</span></td><td class="num">${rel(u.releases, 'Release 1')}</td><td class="num">${rel(u.releases, 'Release 2')}</td><td>${rel(u.furthest, 'Release 1') ? rel(u.furthest, 'Release 1') + ' / ' + CSTEP_COUNTS[1] : '—'} · ${rel(u.furthest, 'Release 2') ? rel(u.furthest, 'Release 2') + ' / ' + CSTEP_COUNTS[2] : '—'}</td><td>${esc((u.countries || []).join(', ') || '—')}</td><td>${esc((u.devices || []).join(', '))}</td></tr>
-      ${VISITS.open === i ? `<tr><td colspan="9" style="background:#f6f8f7;padding:8px 14px">${(u.visits || []).map(v => `<div style="font-size:12.5px;padding:2px 0">${vfmt(v.t)} · ${esc(v.release)} · ${esc(v.device)} · ${esc(v.country || '—')} <span class="mut">(${esc(v.tz)})</span></div>`).join('') || '<span class="mut">No opens recorded</span>'}</td></tr>` : ''}`).join('')}</tbody></table>`;
-  openModal(`<div style="padding:20px 22px;min-width:860px"><div style="display:flex;align-items:center;gap:10px;margin-bottom:12px"><h2 style="margin:0;font-size:19px">Who opened the prototype</h2><span class="mut" style="font-size:12.5px">${d ? d.total + ' events · updated ' + vfmt(d.updated) : ''}</span>
+    <table class="t"><thead><tr><th>User</th><th class="num">Opens</th><th>First opened</th><th>Last opened</th><th class="num">Release 1</th><th class="num">Release 2</th><th>Furthest step Release 1 · Release 2</th><th>Country</th><th>Device</th><th class="num">Clicks</th></tr></thead><tbody>
+    ${users.map((u, i) => `<tr class="click" onclick="visitsToggle(${i})"><td><b>${esc(u.user)}</b></td><td class="num">${u.opens}</td><td>${vfmt(u.first)}</td><td>${vfmt(u.last)} <span class="mut" style="font-size:12px">${vago(u.last)}</span></td><td class="num">${rel(u.releases, 'Release 1')}</td><td class="num">${rel(u.releases, 'Release 2')}</td><td>${rel(u.furthest, 'Release 1') ? rel(u.furthest, 'Release 1') + ' / ' + CSTEP_COUNTS[1] : '—'} · ${rel(u.furthest, 'Release 2') ? rel(u.furthest, 'Release 2') + ' / ' + CSTEP_COUNTS[2] : '—'}</td><td>${esc((u.countries || []).join(', ') || '—')}</td><td>${esc((u.devices || []).join(', '))}</td><td class="num">${u.clicks || 0}</td></tr>
+      ${VISITS.open === i ? `<tr><td colspan="10" style="background:#f6f8f7;padding:10px 14px">${visitsJourney(u)}</td></tr>` : ''}`).join('')}</tbody></table>`;
+  openModal(`<div style="padding:20px 22px;width:min(1180px,94vw);max-height:86vh;overflow:auto"><div style="display:flex;align-items:center;gap:10px;margin-bottom:12px"><h2 style="margin:0;font-size:19px">Who opened the prototype</h2><span class="mut" style="font-size:12.5px">${d ? d.total + ' events · updated ' + vfmt(d.updated) : ''}</span>
     <span style="margin-left:auto;display:flex;gap:8px"><button class="btn sm" onclick="visitsLoad()">${loading ? 'Loading…' : 'Refresh'}</button><button class="btn sm" onclick="closeModal()">Close</button></span></div>
-    ${body}<p class="mut" style="font-size:12px;margin:12px 0 0">Grouped by the name in each personal link (?u=…). Click a row for its visits. Your own visits in this browser are not logged.</p></div>`);
+    ${body}<p class="mut" style="font-size:12px;margin:12px 0 0">Grouped by the name in each personal link (?u=…). Click a person to see their journey: pages and clicks in order. Your own visits in this browser are not logged.</p></div>`);
+  document.querySelector('#modal .box').style.maxWidth = 'min(1220px,96vw)';
 }
+
+function visitsJourney(u) {
+  const j = (u.journey || []).slice(-200);
+  if (!j.length) return '<span class="mut">No activity recorded yet</span>';
+  const tm = t => new Date(t).toLocaleString('en-IE', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  let lastDay = '';
+  const line = e => {
+    const what = e.ev === 'open' ? '<b>Opened the prototype</b>' : e.ev === 'view' ? '<b>Switched / reloaded</b>' : e.ev === 'progress' ? `Walkthrough reached step <b>${esc(e.step)}</b>` : e.ev === 'page' ? `<span style="color:#0048e3">→ ${esc(e.screen)}</span>` : e.ev === 'click' ? `Clicked <b>${esc(e.detail)}</b> <span class="mut">on ${esc(e.screen)}</span>` : esc(e.ev);
+    return `<div style="display:grid;grid-template-columns:150px 80px 1fr;gap:8px;font-size:12.5px;padding:2px 0;border-bottom:1px solid #eef1ef"><span class="mono mut">${tm(e.t)}</span><span class="mut">${esc((e.release || '').replace('Release ', 'R'))}</span><span>${what}</span></div>`;
+  };
+  return `<div style="font-size:12px;margin-bottom:6px" class="mut">${j.length} events · pages (→) and clicks, oldest first</div><div style="max-height:340px;overflow:auto">${j.map(line).join('')}</div>`;
+}
+openModal = (o => function (h) { const b = document.querySelector('#modal .box'); if (b) b.style.maxWidth = ''; return o.apply(this, arguments); })(openModal);
 
 const CSTEPS = REL === 1 ? (() => {
 /* Release 1 (MVP) walkthrough: one phone booking, from job to certificate and Excel export */
@@ -2940,7 +3003,8 @@ clReset = function () {
   closeModal(); UI.app = 'ops'; render(); document.getElementById('toasts').innerHTML = '';
 };
 clIntro = function () { ANNO.cap = { n: '▶', text: REL === 1 ? 'Release 1: the office enters a phone booking, the driver collects, the depot destroys and the certificate is e-mailed. Press Next to follow it, or switch to Release 2 at the top.' : 'Release 2: the customer orders in the app, the office sees driver status and location, QR scanning, no-signal mode and billing export. Press Next to follow it, or switch to Release 1 at the top.' }; drawAnno(); };
-clRun = (o => function (k) { trackStep(k); return o(k); })(clRun);
+clRun = (o => function (k) { trackStep(k); return o(k).then(r => { trackAfterRender(); return r; }); })(clRun);
+render = (o => function () { const r = o.apply(this, arguments); setTimeout(trackAfterRender, 0); return r; })(render);
 
 document.querySelector('.logo').insertAdjacentHTML('afterbegin', LOGO(22));
 relBadge();
